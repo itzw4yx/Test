@@ -742,16 +742,16 @@ class MediaCard(QFrame):
         info_bar.addWidget(lbl_res)
         info_bar.addStretch()
 
-                if not is_video and self.ext not in VIDEO_EXTS:
-            btn_edit = QPushButton("Edit")
-            btn_edit.setCursor(Qt.PointingHandCursor)
-            btn_edit.setFixedSize(40, 22)
-            btn_edit.setStyleSheet(
-                "QPushButton { background-color: #18181B; color: #38BDF8; border: 1px solid #27272A; border-radius: 4px; font-size: 10px; font-weight: 600; }"
-                "QPushButton:hover { background-color: #38BDF8; color: #09090B; }"
-            )
-            btn_edit.clicked.connect(lambda: self.edit_requested.emit(self.source, self.is_url))
-            info_bar.addWidget(btn_edit)
+            if not is_video and self.ext not in VIDEO_EXTS:
+        btn_edit = QPushButton("Edit")
+        btn_edit.setCursor(Qt.PointingHandCursor)
+        btn_edit.setFixedSize(40, 22)
+        btn_edit.setStyleSheet(
+            "QPushButton { background-color: #18181B; color: #38BDF8; border: 1px solid #27272A; border-radius: 4px; font-size: 10px; font-weight: 600; }"
+            "QPushButton:hover { background-color: #38BDF8; color: #09090B; }"
+        )
+        btn_edit.clicked.connect(lambda: self.edit_requested.emit(self.source, self.is_url))
+        info_bar.addWidget(btn_edit)
 
         btn_open = QPushButton("Watch" if (is_video or self.ext in VIDEO_EXTS) else ("Save" if is_url else "Found"))
         btn_open.setCursor(Qt.PointingHandCursor)
