@@ -18,13 +18,16 @@ from PySide6.QtCore import (
     Qt, QThread, Signal, QSize, QPropertyAnimation, QEasingCurve,
     QTimer, QVariantAnimation, QUrl
 )
-from PySide6.QtGui import QPixmap, QMovie, QPainter, QPen, QColor, QImage
+from PySide6.QtGui import (
+    QPixmap, QMovie, QPainter, QPen, QColor, QImage,
+    QLinearGradient, QPainterPath, QFont
+)
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QLabel, QLineEdit, QFileDialog, QSpinBox,
     QCheckBox, QScrollArea, QGridLayout, QFrame, QComboBox,
     QStackedWidget, QGraphicsOpacityEffect, QSlider, QDialog,
-    QGraphicsBlurEffect
+    QGraphicsBlurEffect, QProgressBar
 )
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from PySide6.QtMultimediaWidgets import QVideoWidget
@@ -103,63 +106,84 @@ class AnimatedButton(QPushButton):
     def __init__(self, text, is_accent=False, parent=None):
         super().__init__(text, parent)
         self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumHeight(36)
+        self.setMinimumHeight(38)
         self.is_accent = is_accent
-
-        self._c_normal = QColor("#38BDF8") if is_accent else QColor("#18181B")
-        self._c_hover = QColor("#7DD3FC") if is_accent else QColor("#27272A")
-        self._c_press = QColor("#0284C7") if is_accent else QColor("#121215")
-        self._current_bg = self._c_normal
+        self._progress = 0.0
 
         self.anim = QVariantAnimation(self)
-        self.anim.setDuration(160)
+        self.anim.setDuration(360)
         self.anim.setEasingCurve(QEasingCurve.OutCubic)
-        self.anim.valueChanged.connect(self._on_color_changed)
-        self._apply_style(self._c_normal)
+        self.anim.valueChanged.connect(self._on_anim)
 
-    def _on_color_changed(self, color):
-        self._current_bg = color
-        self._apply_style(color)
-
-    def _apply_style(self, bg_color):
-        fg = "#09090B" if self.is_accent else "#FAFAFA"
-        border = "none" if self.is_accent else "1px solid #27272A"
-        self.setStyleSheet(
-            f"QPushButton {{ background-color: {bg_color.name()}; color: {fg}; border: {border}; border-radius: 6px; padding: 6px 14px; font-weight: 600; font-size: 12px; }}"
-            "QPushButton:disabled { background-color: #121215; color: #52525B; border: 1px solid #1F1F23; }"
-        )
+    def _on_anim(self, val):
+        self._progress = val
+        self.update()
 
     def enterEvent(self, event):
         if self.isEnabled():
             self.anim.stop()
-            self.anim.setStartValue(self._current_bg)
-            self.anim.setEndValue(self._c_hover)
+            self.anim.setStartValue(self._progress)
+            self.anim.setEndValue(1.0)
             self.anim.start()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         if self.isEnabled():
             self.anim.stop()
-            self.anim.setStartValue(self._current_bg)
-            self.anim.setEndValue(self._c_normal)
+            self.anim.setStartValue(self._progress)
+            self.anim.setEndValue(0.0)
             self.anim.start()
         super().leaveEvent(event)
 
-    def mousePressEvent(self, event):
-        if self.isEnabled():
-            self.anim.stop()
-            self.anim.setStartValue(self._current_bg)
-            self.anim.setEndValue(self._c_press)
-            self.anim.start()
-        super().mousePressEvent(event)
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        rect = self.rect().adjusted(1, 1, -1, -1)
 
-    def mouseReleaseEvent(self, event):
-        if self.isEnabled():
-            self.anim.stop()
-            self.anim.setStartValue(self._current_bg)
-            self.anim.setEndValue(self._c_hover if self.rect().contains(event.pos()) else self._c_normal)
-            self.anim.start()
-        super().mouseReleaseEvent(event)
+        clip_path = QPainterPath()
+        clip_path.addRoundedRect(rect, 8, 8)
+        p.setClipPath(clip_path)
+
+        if not self.isEnabled():
+            p.fillRect(rect, QColor(15, 20, 35, 90))
+        elif self.is_accent:
+            p.fillRect(rect, QColor("#38BDF8"))
+        else:
+            p.fillRect(rect, QColor(14, 20, 36, 140))
+
+        if self.isEnabled() and self._progress > 0.0:
+            w, h = rect.width(), rect.height()
+            max_r = (w ** 2 + h ** 2) ** 0.5
+            radius = max_r * self._progress
+            center_x = w / 2.0
+            center_y = h * (1.35 - 0.85 * self._progress)
+
+            fill_color = QColor("#E0F2FE") if self.is_accent else QColor("#38BDF8")
+            p.setBrush(fill_color)
+            p.setPen(Qt.NoPen)
+            p.drawEllipse(int(center_x - radius), int(center_y - radius), int(radius * 2), int(radius * 2))
+
+        p.setClipping(False)
+
+        border_color = QColor("#27272A") if not self.isEnabled() else QColor("#38BDF8")
+        p.setPen(QPen(border_color, 1.2))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(clip_path)
+
+        if not self.isEnabled():
+            txt_color = QColor("#52525B")
+        elif self.is_accent:
+            txt_color = QColor("#050814")
+        else:
+            txt_color = QColor("#050814") if self._progress > 0.45 else QColor("#38BDF8")
+
+        p.setPen(txt_color)
+        font = self.font()
+        font.setWeight(QFont.DemiBold)
+        font.setPixelSize(12)
+        p.setFont(font)
+        p.drawText(rect, Qt.AlignCenter, self.text())
+        p.end()
 class StreamResolverWorker(QThread):
     resolved = Signal(str, str)
 
@@ -198,7 +222,7 @@ class VideoPlayerModal(QDialog):
         container = QFrame(self)
         container.setObjectName("VidModal")
         container.setStyleSheet(
-            "QFrame#VidModal { background-color: rgba(9, 9, 11, 242); border: 1px solid #27272A; border-radius: 12px; }"
+            "QFrame#VidModal { background-color: rgba(6, 11, 25, 245); border: 1px solid #27272A; border-radius: 12px; }"
             "QLabel { color: #FAFAFA; font-family: 'Segoe UI', sans-serif; }"
         )
         main_l = QVBoxLayout(self)
@@ -361,13 +385,16 @@ class OnlineSearchWorker(QThread):
         try:
             items = []
             q = self.query if self.query else "aesthetic dark wallpaper"
+            headers = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+            }
 
             if "youtube.com" in self.custom_site or "youtu.be" in self.custom_site or self.want_video:
                 cmd = [
                     'yt-dlp', f'ytsearch{self.limit}:{q}',
                     '--dump-json', '--flat-playlist', '--no-warnings'
                 ]
-                res = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
                 for line in res.stdout.strip().splitlines():
                     try:
                         data = json.loads(line)
@@ -382,12 +409,33 @@ class OnlineSearchWorker(QThread):
                                 items.append((vid_url, 1280, 720, pix, True))
                     except Exception:
                         continue
+            elif "pinterest" in self.custom_site:
+                enc_q = urllib.parse.quote(q)
+                pin_url = f"https://pinterest.com{enc_q}%22%7D%7D"
+                resp = requests.get(pin_url, headers=headers, timeout=10)
+                raw_urls = re.findall(r'https://i\.pinimg\.com/(?:736x|originals|564x)/[a-zA-Z0-9/_-]+\.(?:jpg|png)', resp.text)
+                seen = set()
+                for u in raw_urls:
+                    hq = u.replace('/564x/', '/736x/')
+                    if hq in seen:
+                        continue
+                    seen.add(hq)
+                    try:
+                        r_img = requests.get(hq, timeout=5, headers=headers)
+                        if r_img.status_code == 200:
+                            qimg = QImage.fromData(r_img.content)
+                            if not qimg.isNull():
+                                pix = QPixmap.fromImage(qimg)
+                                items.append((hq, pix.width(), pix.height(), pix, False))
+                    except Exception:
+                        continue
+                    if len(items) >= self.limit:
+                        break
             else:
-                search_q = f"site:{self.custom_site} {q}" if self.custom_site else q
-                encoded_q = urllib.parse.quote(search_q)
-                url = f"https://bing.com{encoded_q}&first=0&count={self.limit * 2}&mmasync=1"
-                headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-                resp = requests.get(url, headers=headers, timeout=10)
+                search_q = f"site:{self.custom_site} {q}" if (self.custom_site and self.custom_site != "google.com") else q
+                params = urllib.parse.urlencode({"q": search_q, "first": "0", "count": str(self.limit * 3)})
+                bing_url = f"https://bing.com?{params}"
+                resp = requests.get(bing_url, headers=headers, timeout=10)
                 raw_urls = re.findall(r'murl&quot;:&quot;(https?://[^&]+?\.(?:jpg|jpeg|png|webp))&quot;', resp.text, re.IGNORECASE)
                 seen = set()
                 for img_url in raw_urls:
@@ -398,7 +446,7 @@ class OnlineSearchWorker(QThread):
                         r_img = requests.get(img_url, timeout=4, headers=headers)
                         if r_img.status_code == 200:
                             qimg = QImage.fromData(r_img.content)
-                            if not qimg.isNull() and qimg.width() >= 200:
+                            if not qimg.isNull() and qimg.width() >= 180:
                                 pix = QPixmap.fromImage(qimg)
                                 items.append((img_url, pix.width(), pix.height(), pix, False))
                     except Exception:
@@ -408,10 +456,10 @@ class OnlineSearchWorker(QThread):
 
             self.result_ready.emit(items)
         except Exception as e:
-            self.error.emit(f"Search error: {str(e)[:45]}")
+            self.error.emit(f"Web search error: {str(e)[:45]}")
 class IndexerWorker(QThread):
-    progress = Signal(str)
-    finished = Signal()
+    progress = Signal(str, int)
+    finished = Signal(int, str)
 
     def __init__(self, folder, engine):
         super().__init__()
@@ -420,8 +468,9 @@ class IndexerWorker(QThread):
         self._running = True
 
     def run(self):
+        added_count = 0
         try:
-            self.progress.emit("Loading Local AI...")
+            self.progress.emit("Loading Local AI...", 5)
             self.engine.load_model()
 
             conn = sqlite3.connect(DB_PATH, timeout=30.0)
@@ -440,8 +489,11 @@ class IndexerWorker(QThread):
 
             total = len(to_process)
             if total == 0:
+                cur.execute("SELECT COUNT(*) FROM media WHERE folder = ?", (self.folder,))
+                total_in_db = cur.fetchone()
                 conn.close()
-                self.finished.emit()
+                msg = f"Ready ({total_in_db} files indexed)." if total_in_db > 0 else "No supported media files in this folder."
+                self.finished.emit(total_in_db, msg)
                 return
 
             batch_imgs = []
@@ -465,6 +517,7 @@ class IndexerWorker(QThread):
                     batch_meta.append((path, self.folder, ext, w, h))
                 else:
                     cur.execute("INSERT OR REPLACE INTO media VALUES (?, ?, ?, ?, ?, ?)", (path, self.folder, ext, 1920, 1080, None))
+                    added_count += 1
 
                 if len(batch_imgs) >= 24 or idx == total - 1:
                     if batch_imgs:
@@ -472,15 +525,18 @@ class IndexerWorker(QThread):
                         for meta, vec in zip(batch_meta, vecs):
                             norm_vec = (vec / np.linalg.norm(vec)).astype(np.float32).tobytes()
                             cur.execute("INSERT OR REPLACE INTO media VALUES (?, ?, ?, ?, ?, ?)", (*meta, norm_vec))
+                            added_count += 1
                         batch_imgs.clear()
                         batch_meta.clear()
                     conn.commit()
-                    self.progress.emit(f"Indexing: {idx + 1} / {total}")
+                    pct = int(((idx + 1) / total) * 100)
+                    self.progress.emit(f"Indexing: {idx + 1} / {total}", pct)
 
             conn.close()
-        except Exception:
+            self.finished.emit(added_count, f"Indexed {added_count} new files successfully.")
+        except Exception as e:
             log_crash(*sys.exc_info())
-        self.finished.emit()
+            self.finished.emit(0, f"Index error: {str(e)[:35]}")
 
     def stop(self):
         self._running = False
@@ -517,7 +573,7 @@ class PhotoEditorPage(QWidget):
 
         tools = QFrame()
         tools.setFixedWidth(285)
-        tools.setStyleSheet("QFrame { background-color: rgba(16, 16, 20, 210); border: 1px solid #27272A; border-radius: 8px; }")
+        tools.setStyleSheet("QFrame { background-color: rgba(12, 18, 36, 210); border: 1px solid #27272A; border-radius: 8px; }")
         t_lay = QVBoxLayout(tools)
         t_lay.setContentsMargins(16, 16, 16, 16)
         t_lay.setSpacing(10)
@@ -587,7 +643,7 @@ class PhotoEditorPage(QWidget):
         layout.addWidget(tools)
 
         canvas_box = QFrame()
-        canvas_box.setStyleSheet("QFrame { background-color: rgba(12, 12, 15, 200); border: 1px solid #27272A; border-radius: 8px; }")
+        canvas_box.setStyleSheet("QFrame { background-color: rgba(10, 15, 30, 200); border: 1px solid #27272A; border-radius: 8px; }")
         c_lay = QVBoxLayout(canvas_box)
         self.canvas = QLabel()
         self.canvas.setAlignment(Qt.AlignCenter)
@@ -713,7 +769,7 @@ class MediaCard(QFrame):
         self.setFixedSize(card_w, card_h)
         self.setCursor(Qt.PointingHandCursor)
         self.setStyleSheet(
-            "MediaCard { background-color: rgba(20, 20, 24, 210); border: 1px solid #27272A; border-radius: 8px; }"
+            "MediaCard { background-color: rgba(14, 20, 36, 210); border: 1px solid #27272A; border-radius: 8px; }"
             "MediaCard:hover { border: 1px solid #38BDF8; }"
         )
 
@@ -723,7 +779,7 @@ class MediaCard(QFrame):
 
         self.preview = QLabel()
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setStyleSheet("background-color: #09090B; border-radius: 4px; border: none;")
+        self.preview.setStyleSheet("background-color: #050814; border-radius: 4px; border: none;")
         self.preview.setFixedSize(card_w - 12, card_h - 46)
         layout.addWidget(self.preview)
 
@@ -776,7 +832,7 @@ class MediaCard(QFrame):
             self.movie.start()
         elif self.ext in VIDEO_EXTS:
             self.preview.setText(f"LOCAL VIDEO\n{self.ext.upper()}")
-            self.preview.setStyleSheet("background-color: #09090B; color: #38BDF8; font-weight: bold; font-size: 12px; border: none;")
+            self.preview.setStyleSheet("background-color: #050814; color: #38BDF8; font-weight: bold; font-size: 12px; border: none;")
 
     def quick_action(self):
         if self.is_video or self.ext in VIDEO_EXTS:
@@ -828,11 +884,11 @@ class MediaFinderApp(QMainWindow):
         self.container = QFrame()
         self.container.setObjectName("MainContainer")
         self.container.setStyleSheet(
-            "QFrame#MainContainer { background-color: rgba(9, 9, 11, 218); border: 1px solid #27272A; border-radius: 12px; }"
+            "QFrame#MainContainer { background-color: rgba(6, 11, 25, 222); border: 1px solid rgba(56, 189, 248, 70); border-radius: 12px; }"
             "QLabel { color: #FAFAFA; font-family: 'Segoe UI', sans-serif; }"
-            "QLineEdit, QSpinBox, QComboBox { background-color: #121215; color: #FAFAFA; border: 1px solid #27272A; border-radius: 6px; padding: 7px; font-size: 12px; }"
+            "QLineEdit, QSpinBox, QComboBox { background-color: #0B1224; color: #FAFAFA; border: 1px solid #27272A; border-radius: 6px; padding: 7px; font-size: 12px; }"
             "QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border: 1px solid #38BDF8; }"
-            "QComboBox QAbstractItemView { background-color: #121215; color: #FAFAFA; selection-background-color: #38BDF8; selection-color: #09090B; }"
+            "QComboBox QAbstractItemView { background-color: #0B1224; color: #FAFAFA; selection-background-color: #38BDF8; selection-color: #050814; }"
         )
         self.setCentralWidget(self.container)
 
@@ -842,7 +898,7 @@ class MediaFinderApp(QMainWindow):
 
         topbar = QFrame()
         topbar.setFixedHeight(42)
-        topbar.setStyleSheet("border-bottom: 1px solid #1F1F23; background: transparent;")
+        topbar.setStyleSheet("border-bottom: 1px solid rgba(56, 189, 248, 30); background: transparent;")
         top_layout = QHBoxLayout(topbar)
         top_layout.setContentsMargins(16, 0, 12, 0)
 
@@ -854,20 +910,20 @@ class MediaFinderApp(QMainWindow):
         btn_home = QPushButton("Mode")
         btn_home.setFixedSize(54, 26)
         btn_home.setCursor(Qt.PointingHandCursor)
-        btn_home.setStyleSheet("QPushButton { background: #18181B; color: #FAFAFA; border: 1px solid #27272A; border-radius: 4px; font-size: 11px; } QPushButton:hover { border: 1px solid #38BDF8; }")
+        btn_home.setStyleSheet("QPushButton { background: #0B1224; color: #38BDF8; border: 1px solid #38BDF8; border-radius: 4px; font-size: 11px; } QPushButton:hover { background: #38BDF8; color: #050814; }")
         btn_home.clicked.connect(lambda: self.switch_page(0))
         top_layout.addWidget(btn_home)
 
         btn_min = QPushButton("—")
         btn_min.setFixedSize(28, 28)
         btn_min.setCursor(Qt.PointingHandCursor)
-        btn_min.setStyleSheet("QPushButton { background: transparent; color: #FAFAFA; border: none; } QPushButton:hover { background: #27272A; border-radius: 4px; }")
+        btn_min.setStyleSheet("QPushButton { background: transparent; color: #FAFAFA; border: none; } QPushButton:hover { background: rgba(56, 189, 248, 30); border-radius: 4px; }")
         btn_min.clicked.connect(self.showMinimized)
 
         btn_close = QPushButton("✕")
         btn_close.setFixedSize(28, 28)
         btn_close.setCursor(Qt.PointingHandCursor)
-        btn_close.setStyleSheet("QPushButton { background: transparent; color: #FAFAFA; border: none; } QPushButton:hover { background: #FAFAFA; color: #09090B; border-radius: 4px; }")
+        btn_close.setStyleSheet("QPushButton { background: transparent; color: #FAFAFA; border: none; } QPushButton:hover { background: #FAFAFA; color: #050814; border-radius: 4px; }")
         btn_close.clicked.connect(self.close)
 
         top_layout.addWidget(btn_min)
@@ -913,8 +969,8 @@ class MediaFinderApp(QMainWindow):
             btn.setFixedSize(210, 140)
             btn.setCursor(Qt.PointingHandCursor)
             btn.setStyleSheet(
-                "QPushButton { background-color: rgba(20, 20, 24, 210); color: #FAFAFA; border: 1px solid #27272A; border-radius: 10px; font-size: 14px; font-weight: 600; }"
-                "QPushButton:hover { border: 1px solid #38BDF8; background-color: rgba(28, 28, 34, 230); }"
+                "QPushButton { background-color: rgba(12, 18, 36, 210); color: #FAFAFA; border: 1px solid rgba(56, 189, 248, 50); border-radius: 10px; font-size: 14px; font-weight: 600; }"
+                "QPushButton:hover { border: 1px solid #38BDF8; background-color: rgba(20, 30, 58, 230); }"
             )
             btn.clicked.connect(lambda _, c=code: self.enter_workspace(c))
             cards_row.addWidget(btn)
@@ -960,7 +1016,7 @@ class MediaFinderApp(QMainWindow):
 
         left = QFrame()
         left.setFixedWidth(300)
-        left.setStyleSheet("QFrame { background-color: rgba(16, 16, 20, 190); border: 1px solid #27272A; border-radius: 8px; }")
+        left.setStyleSheet("QFrame { background-color: rgba(12, 18, 36, 195); border: 1px solid rgba(56, 189, 248, 40); border-radius: 8px; }")
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(16, 16, 16, 16)
         left_layout.setSpacing(10)
@@ -1076,6 +1132,18 @@ class MediaFinderApp(QMainWindow):
         self.status_lbl.setStyleSheet("color: #A1A1AA; font-size: 11px; border: none; background: transparent;")
         left_layout.addWidget(self.status_lbl)
 
+        self.index_bar = QProgressBar()
+        self.index_bar.setFixedHeight(6)
+        self.index_bar.setTextVisible(False)
+        self.index_bar.setRange(0, 100)
+        self.index_bar.setValue(0)
+        self.index_bar.setVisible(False)
+        self.index_bar.setStyleSheet(
+            "QProgressBar { background-color: rgba(255, 255, 255, 20); border-radius: 3px; border: none; }"
+            "QProgressBar::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #38BDF8, stop:1 #2563EB); border-radius: 3px; }"
+        )
+        left_layout.addWidget(self.index_bar)
+
         self.btn_search = AnimatedButton("Instant Search", is_accent=True)
         self.btn_search.clicked.connect(self.search_media)
         left_layout.addWidget(self.btn_search)
@@ -1083,7 +1151,7 @@ class MediaFinderApp(QMainWindow):
         body.addWidget(left)
 
         right = QFrame()
-        right.setStyleSheet("QFrame { background-color: rgba(14, 14, 18, 180); border: 1px solid #27272A; border-radius: 8px; }")
+        right.setStyleSheet("QFrame { background-color: rgba(10, 15, 30, 185); border: 1px solid rgba(56, 189, 248, 40); border-radius: 8px; }")
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(12, 12, 12, 12)
 
@@ -1091,7 +1159,7 @@ class MediaFinderApp(QMainWindow):
         self.scroll.setWidgetResizable(True)
         self.scroll.setStyleSheet(
             "QScrollArea { border: none; background: transparent; }"
-            "QScrollBar:vertical { background: #09090B; width: 7px; border-radius: 3px; }"
+            "QScrollBar:vertical { background: #050814; width: 7px; border-radius: 3px; }"
             "QScrollBar::handle:vertical { background: #27272A; border-radius: 3px; }"
             "QScrollBar::handle:vertical:hover { background: #38BDF8; }"
         )
@@ -1107,7 +1175,6 @@ class MediaFinderApp(QMainWindow):
 
         body.addWidget(right)
         return page
-
     def on_path_edited(self, text):
         cleaned = text.strip()
         if os.path.isdir(cleaned):
@@ -1132,6 +1199,7 @@ class MediaFinderApp(QMainWindow):
         self.local_box.setVisible(src == "LOCAL")
         self.online_box.setVisible(src == "ONLINE")
         self.status_lbl.setText("Online Web Mode" if src == "ONLINE" else "Offline Local AI Mode")
+
     def load_settings(self):
         if not os.path.exists(SETTINGS_PATH):
             return
@@ -1166,7 +1234,6 @@ class MediaFinderApp(QMainWindow):
                 json.dump(data, f, indent=2)
         except Exception:
             pass
-
     def section_label(self, text):
         lbl = QLabel(text)
         lbl.setStyleSheet("font-size: 11px; font-weight: 600; color: #A1A1AA; border: none; background: transparent; margin-top: 2px;")
@@ -1182,14 +1249,14 @@ class MediaFinderApp(QMainWindow):
     def style_mode_btn(self, btn, active):
         if active:
             btn.setStyleSheet(
-                "QPushButton { background-color: #FAFAFA; color: #09090B; border: none; border-radius: 5px; font-weight: 700; font-size: 11px; }"
+                "QPushButton { background-color: #38BDF8; color: #050814; border: none; border-radius: 5px; font-weight: 700; font-size: 11px; }"
                 "QPushButton:disabled { background-color: #18181B; color: #3F3F46; }"
             )
         else:
             btn.setStyleSheet(
-                "QPushButton { background-color: #121215; color: #FAFAFA; border: 1px solid #27272A; border-radius: 5px; font-size: 11px; }"
-                "QPushButton:hover { border: 1px solid #FAFAFA; }"
-                "QPushButton:disabled { background-color: #0E0E11; color: #3F3F46; border: 1px solid #18181B; }"
+                "QPushButton { background-color: #0B1224; color: #FAFAFA; border: 1px solid #27272A; border-radius: 5px; font-size: 11px; }"
+                "QPushButton:hover { border: 1px solid #38BDF8; }"
+                "QPushButton:disabled { background-color: #080D1A; color: #3F3F46; border: 1px solid #18181B; }"
             )
 
     def set_mode(self, mode, save=True):
@@ -1198,7 +1265,6 @@ class MediaFinderApp(QMainWindow):
         self.style_mode_btn(self.btn_banner, mode == "BANNER")
         if save:
             self.save_settings()
-
     def choose_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Select Folder")
         if folder:
@@ -1212,22 +1278,29 @@ class MediaFinderApp(QMainWindow):
             return
         self.btn_index.setEnabled(False)
         self.btn_search.setEnabled(False)
+        self.index_bar.setValue(0)
+        self.index_bar.setVisible(True)
         self.indexer = IndexerWorker(self.selected_folder, self.engine)
-        self.indexer.progress.connect(self.status_lbl.setText)
+        self.indexer.progress.connect(self.on_index_progress)
         self.indexer.finished.connect(self.on_index_finished)
         self.indexer.start()
 
-    def on_index_finished(self):
+    def on_index_progress(self, msg, val):
+        self.status_lbl.setText(msg)
+        self.index_bar.setValue(val)
+
+    def on_index_finished(self, count, msg):
         self.btn_index.setEnabled(True)
         self.btn_search.setEnabled(True)
-        self.status_lbl.setText("Indexing complete. Ready to search.")
+        self.index_bar.setValue(100)
+        QTimer.singleShot(1500, lambda: self.index_bar.setVisible(False))
+        self.status_lbl.setText(msg)
 
     def clear_grid(self):
         while self.grid.count():
             item = self.grid.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
-
     def get_layout_dimensions(self, count):
         is_banner = (self.aspect_mode == "BANNER")
         if count == 1:
@@ -1246,6 +1319,7 @@ class MediaFinderApp(QMainWindow):
     def open_video_modal(self, source, is_local):
         dlg = VideoPlayerModal(source, is_local=is_local, parent=self)
         dlg.exec()
+
     def search_media(self):
         query_text = self.query_input.text().strip()
         limit = self.spin_limit.value()
@@ -1263,7 +1337,6 @@ class MediaFinderApp(QMainWindow):
             self.online_worker.error.connect(self.on_online_error)
             self.online_worker.start()
             return
-
         if not self.selected_folder or not os.path.isdir(self.selected_folder):
             self.status_lbl.setText("Please select a valid folder.")
             return
@@ -1289,7 +1362,7 @@ class MediaFinderApp(QMainWindow):
         conn.close()
 
         if not rows:
-            self.status_lbl.setText("Folder not indexed. Click 'Quick Index' first.")
+            self.status_lbl.setText("No indexed files. Click 'Quick Index' first.")
             return
 
         filtered = []
@@ -1303,7 +1376,6 @@ class MediaFinderApp(QMainWindow):
             if self.aspect_mode == "BANNER" and h > 0 and not ((w / h) >= 1.65):
                 continue
             filtered.append((path, w, h, emb))
-
         if not filtered:
             self.clear_grid()
             self.status_lbl.setText("No matching files found.")
@@ -1317,7 +1389,7 @@ class MediaFinderApp(QMainWindow):
                     img_vec = np.frombuffer(emb, dtype=np.float32)
                     score = float(np.dot(q_vec, img_vec))
                     scored.append((score, path, w, h))
-            scored.sort(key=lambda x: x, reverse=True)
+            scored.sort(key=lambda x: x[0], reverse=True)
             final_items = [(p, w, h) for _, p, w, h in scored[:limit]] if scored else [(p, w, h) for p, w, h, _ in filtered[:limit]]
         else:
             np.random.shuffle(filtered)
