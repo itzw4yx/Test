@@ -37,8 +37,6 @@ MAX_RESULT_LIMIT = 150
 DB_PATH = "media_index.db"
 SETTINGS_PATH = "settings.json"
 CRASH_LOG_PATH = "crash_reports.log"
-
-
 def log_crash(exc_type, exc_value, exc_tb):
     try:
         err_msg = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
@@ -173,7 +171,8 @@ class StreamResolverWorker(QThread):
         try:
             cmd = ['yt-dlp', '-g', '-f', 'best[ext=mp4]/best', self.yt_url]
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
-            stream_url = res.stdout.strip().splitlines() if res.stdout.strip() else ""
+            lines = res.stdout.strip().splitlines()
+            stream_url = lines if lines else ""
             title_res = subprocess.run(['yt-dlp', '--get-title', self.yt_url], capture_output=True, text=True, timeout=10)
             title = title_res.stdout.strip() or "YouTube Video"
             self.resolved.emit(stream_url, title)
@@ -410,8 +409,6 @@ class OnlineSearchWorker(QThread):
             self.result_ready.emit(items)
         except Exception as e:
             self.error.emit(f"Search error: {str(e)[:45]}")
-
-
 class IndexerWorker(QThread):
     progress = Signal(str)
     finished = Signal()
@@ -487,6 +484,8 @@ class IndexerWorker(QThread):
 
     def stop(self):
         self._running = False
+
+
 class RemoveBgWorker(QThread):
     done = Signal(object)
 
@@ -501,8 +500,6 @@ class RemoveBgWorker(QThread):
             self.done.emit(out)
         except Exception:
             self.done.emit(None)
-
-
 class PhotoEditorPage(QWidget):
     back_clicked = Signal()
 
@@ -699,8 +696,6 @@ class PhotoEditorPage(QWidget):
         if path:
             self.current_image.save(path, "PNG", optimize=True)
             reveal_in_explorer(path)
-
-
 class MediaCard(QFrame):
     edit_requested = Signal(str, bool)
     video_requested = Signal(str, bool)
@@ -742,16 +737,16 @@ class MediaCard(QFrame):
         info_bar.addWidget(lbl_res)
         info_bar.addStretch()
 
-            if not is_video and self.ext not in VIDEO_EXTS:
-        btn_edit = QPushButton("Edit")
-        btn_edit.setCursor(Qt.PointingHandCursor)
-        btn_edit.setFixedSize(40, 22)
-        btn_edit.setStyleSheet(
-            "QPushButton { background-color: #18181B; color: #38BDF8; border: 1px solid #27272A; border-radius: 4px; font-size: 10px; font-weight: 600; }"
-            "QPushButton:hover { background-color: #38BDF8; color: #09090B; }"
-        )
-        btn_edit.clicked.connect(lambda: self.edit_requested.emit(self.source, self.is_url))
-        info_bar.addWidget(btn_edit)
+        if not is_video and self.ext not in VIDEO_EXTS:
+            btn_edit = QPushButton("Edit")
+            btn_edit.setCursor(Qt.PointingHandCursor)
+            btn_edit.setFixedSize(40, 22)
+            btn_edit.setStyleSheet(
+                "QPushButton { background-color: #18181B; color: #38BDF8; border: 1px solid #27272A; border-radius: 4px; font-size: 10px; font-weight: 600; }"
+                "QPushButton:hover { background-color: #38BDF8; color: #09090B; }"
+            )
+            btn_edit.clicked.connect(lambda: self.edit_requested.emit(self.source, self.is_url))
+            info_bar.addWidget(btn_edit)
 
         btn_open = QPushButton("Watch" if (is_video or self.ext in VIDEO_EXTS) else ("Save" if is_url else "Found"))
         btn_open.setCursor(Qt.PointingHandCursor)
@@ -1137,7 +1132,6 @@ class MediaFinderApp(QMainWindow):
         self.local_box.setVisible(src == "LOCAL")
         self.online_box.setVisible(src == "ONLINE")
         self.status_lbl.setText("Online Web Mode" if src == "ONLINE" else "Offline Local AI Mode")
-
     def load_settings(self):
         if not os.path.exists(SETTINGS_PATH):
             return
@@ -1184,6 +1178,8 @@ class MediaFinderApp(QMainWindow):
         btn.setFixedHeight(30)
         self.style_mode_btn(btn, active)
         return btn
+
+    def style_mode_btn(self, btn, active):
         if active:
             btn.setStyleSheet(
                 "QPushButton { background-color: #FAFAFA; color: #09090B; border: none; border-radius: 5px; font-weight: 700; font-size: 11px; }"
@@ -1321,7 +1317,7 @@ class MediaFinderApp(QMainWindow):
                     img_vec = np.frombuffer(emb, dtype=np.float32)
                     score = float(np.dot(q_vec, img_vec))
                     scored.append((score, path, w, h))
-            scored.sort(key=lambda x: x[0], reverse=True)
+            scored.sort(key=lambda x: x, reverse=True)
             final_items = [(p, w, h) for _, p, w, h in scored[:limit]] if scored else [(p, w, h) for p, w, h, _ in filtered[:limit]]
         else:
             np.random.shuffle(filtered)
