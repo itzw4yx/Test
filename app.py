@@ -742,13 +742,448 @@ class MediaCard(QFrame):
         info_bar.addWidget(lbl_res)
         info_bar.addStretch()
 
-        if not is_video and self.ext not in VIDEO_EXTS:
+                if not is_video and self.ext not in VIDEO_EXTS:
             btn_edit = QPushButton("Edit")
             btn_edit.setCursor(Qt.PointingHandCursor)
             btn_edit.setFixedSize(40, 22)
             btn_edit.setStyleSheet(
                 "QPushButton { background-color: #18181B; color: #38BDF8; border: 1px solid #27272A; border-radius: 4px; font-size: 10px; font-weight: 600; }"
-    def style_mode_btn(self, btn, active):
+                "QPushButton:hover { background-color: #38BDF8; color: #09090B; }"
+            )
+            btn_edit.clicked.connect(lambda: self.edit_requested.emit(self.source, self.is_url))
+            info_bar.addWidget(btn_edit)
+
+        btn_open = QPushButton("Watch" if (is_video or self.ext in VIDEO_EXTS) else ("Save" if is_url else "Found"))
+        btn_open.setCursor(Qt.PointingHandCursor)
+        btn_open.setFixedSize(50, 22)
+        btn_open.setStyleSheet(
+            "QPushButton { background-color: #27272A; color: #FAFAFA; border-radius: 4px; font-size: 10px; font-weight: 600; border: none; }"
+            "QPushButton:hover { background-color: #38BDF8; color: #09090B; }"
+        )
+        btn_open.clicked.connect(self.quick_action)
+        info_bar.addWidget(btn_open)
+
+        layout.addLayout(info_bar)
+        self.load_media()
+
+    def load_media(self):
+        tw, th = self.preview.width(), self.preview.height()
+        if self.is_url and self.pixmap_cache is not None:
+            self.preview.setPixmap(self.pixmap_cache.scaled(tw, th, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        elif self.ext in IMAGE_EXTS:
+            pix = QPixmap(self.source)
+            if not pix.isNull():
+                self.preview.setPixmap(pix.scaled(tw, th, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        elif self.ext in GIF_EXTS:
+            self.movie = QMovie(self.source)
+            self.movie.setScaledSize(QSize(tw, th))
+            self.preview.setMovie(self.movie)
+            self.movie.start()
+        elif self.ext in VIDEO_EXTS:
+            self.preview.setText(f"LOCAL VIDEO\n{self.ext.upper()}")
+            self.preview.setStyleSheet("background-color: #09090B; color: #38BDF8; font-weight: bold; font-size: 12px; border: none;")
+
+    def quick_action(self):
+        if self.is_video or self.ext in VIDEO_EXTS:
+            self.video_requested.emit(self.source, not self.is_url)
+        elif self.is_url:
+            save_path, _ = QFileDialog.getSaveFileName(self, "Save HQ Image", "image_hq.png", "PNG (*.png);;JPG (*.jpg)")
+            if save_path:
+                try:
+                    data = requests.get(self.source, timeout=10).content
+                    with open(save_path, "wb") as f:
+                        f.write(data)
+                    reveal_in_explorer(save_path)
+                except Exception:
+                    pass
+        else:
+            reveal_in_explorer(self.source)
+class MediaFinderApp(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Photo Founder")
+        self.resize(1140, 740)
+        self.setWindowFlags(Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+
+        self.drag_pos = None
+        self.selected_folder = ""
+        self.aspect_mode = "ALL"
+        self.source_mode = "LOCAL"
+        self.engine = AIEngine()
+        self.indexer = None
+        self.online_worker = None
+
+        self.init_ui()
+        self.load_settings()
+
+        self.net_timer = QTimer(self)
+        self.net_timer.timeout.connect(self.update_network_state)
+        self.net_timer.start(4000)
+        self.update_network_state()
+
+    def update_network_state(self):
+        online = check_internet()
+        self.btn_src_online.setEnabled(online)
+        if not online and self.source_mode == "ONLINE":
+            self.set_source("LOCAL")
+            self.status_lbl.setText("Offline: Switched to Local AI.")
+
+    def init_ui(self):
+        self.container = QFrame()
+        self.container.setObjectName("MainContainer")
+        self.container.setStyleSheet(
+            "QFrame#MainContainer { background-color: rgba(9, 9, 11, 218); border: 1px solid #27272A; border-radius: 12px; }"
+            "QLabel { color: #FAFAFA; font-family: 'Segoe UI', sans-serif; }"
+            "QLineEdit, QSpinBox, QComboBox { background-color: #121215; color: #FAFAFA; border: 1px solid #27272A; border-radius: 6px; padding: 7px; font-size: 12px; }"
+            "QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border: 1px solid #38BDF8; }"
+            "QComboBox QAbstractItemView { background-color: #121215; color: #FAFAFA; selection-background-color: #38BDF8; selection-color: #09090B; }"
+        )
+        self.setCentralWidget(self.container)
+
+        root = QVBoxLayout(self.container)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        topbar = QFrame()
+        topbar.setFixedHeight(42)
+        topbar.setStyleSheet("border-bottom: 1px solid #1F1F23; background: transparent;")
+        top_layout = QHBoxLayout(topbar)
+        top_layout.setContentsMargins(16, 0, 12, 0)
+
+        title = QLabel("Photo Founder")
+        title.setStyleSheet("font-size: 13px; font-weight: 700; letter-spacing: 0.5px; color: #FAFAFA; border: none;")
+        top_layout.addWidget(title)
+        top_layout.addStretch()
+
+        btn_home = QPushButton("Mode")
+        btn_home.setFixedSize(54, 26)
+        btn_home.setCursor(Qt.PointingHandCursor)
+        btn_home.setStyleSheet("QPushButton { background: #18181B; color: #FAFAFA; border: 1px solid #27272A; border-radius: 4px; font-size: 11px; } QPushButton:hover { border: 1px solid #38BDF8; }")
+        btn_home.clicked.connect(lambda: self.switch_page(0))
+        top_layout.addWidget(btn_home)
+
+        btn_min = QPushButton("—")
+        btn_min.setFixedSize(28, 28)
+        btn_min.setCursor(Qt.PointingHandCursor)
+        btn_min.setStyleSheet("QPushButton { background: transparent; color: #FAFAFA; border: none; } QPushButton:hover { background: #27272A; border-radius: 4px; }")
+        btn_min.clicked.connect(self.showMinimized)
+
+        btn_close = QPushButton("✕")
+        btn_close.setFixedSize(28, 28)
+        btn_close.setCursor(Qt.PointingHandCursor)
+        btn_close.setStyleSheet("QPushButton { background: transparent; color: #FAFAFA; border: none; } QPushButton:hover { background: #FAFAFA; color: #09090B; border-radius: 4px; }")
+        btn_close.clicked.connect(self.close)
+
+        top_layout.addWidget(btn_min)
+        top_layout.addWidget(btn_close)
+        root.addWidget(topbar)
+
+        self.stack = QStackedWidget()
+        self.editor_page = PhotoEditorPage()
+        self.editor_page.back_clicked.connect(lambda: self.switch_page(1))
+
+        self.stack.addWidget(self.build_welcome_page())
+        self.stack.addWidget(self.build_main_page())
+        self.stack.addWidget(self.editor_page)
+        root.addWidget(self.stack)
+
+    def build_welcome_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setAlignment(Qt.AlignCenter)
+        layout.setSpacing(20)
+
+        lbl_head = QLabel("Photo Founder")
+        lbl_head.setAlignment(Qt.AlignCenter)
+        lbl_head.setStyleSheet("font-size: 28px; font-weight: 700; color: #FAFAFA; border: none;")
+        layout.addWidget(lbl_head)
+
+        lbl_sub = QLabel("Select workspace mode to start")
+        lbl_sub.setAlignment(Qt.AlignCenter)
+        lbl_sub.setStyleSheet("font-size: 13px; color: #A1A1AA; border: none;")
+        layout.addWidget(lbl_sub)
+
+        cards_row = QHBoxLayout()
+        cards_row.setSpacing(18)
+
+        modes = [
+            ("Photo", "Images and GIFs", "PHOTO"),
+            ("Video", "MP4, WEBM and MOV", "VIDEO"),
+            ("Profile / Banner", "1:1 and Wide Formats", "PFP_BANNER")
+        ]
+
+        for title_txt, desc_txt, code in modes:
+            btn = QPushButton(f"{title_txt}\n\n{desc_txt}")
+            btn.setFixedSize(210, 140)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setStyleSheet(
+                "QPushButton { background-color: rgba(20, 20, 24, 210); color: #FAFAFA; border: 1px solid #27272A; border-radius: 10px; font-size: 14px; font-weight: 600; }"
+                "QPushButton:hover { border: 1px solid #38BDF8; background-color: rgba(28, 28, 34, 230); }"
+            )
+            btn.clicked.connect(lambda _, c=code: self.enter_workspace(c))
+            cards_row.addWidget(btn)
+
+        layout.addLayout(cards_row)
+        return page
+
+    def enter_workspace(self, mode_code):
+        if mode_code == "PHOTO":
+            self.chk_img.setChecked(True)
+            self.chk_gif.setChecked(True)
+            self.chk_vid.setChecked(False)
+            self.aspect_container.setVisible(False)
+            self.set_mode("ALL", save=False)
+        elif mode_code == "VIDEO":
+            self.chk_img.setChecked(False)
+            self.chk_gif.setChecked(False)
+            self.chk_vid.setChecked(True)
+            self.aspect_container.setVisible(False)
+            self.set_mode("ALL", save=False)
+        elif mode_code == "PFP_BANNER":
+            self.chk_img.setChecked(True)
+            self.chk_gif.setChecked(True)
+            self.chk_vid.setChecked(False)
+            self.aspect_container.setVisible(True)
+            self.set_mode("PFP", save=False)
+        self.switch_page(1)
+
+    def switch_page(self, index):
+        self.stack.setCurrentIndex(index)
+        eff = QGraphicsOpacityEffect(self.stack.currentWidget())
+        self.stack.currentWidget().setGraphicsEffect(eff)
+        self.fade_anim = QPropertyAnimation(eff, b"opacity")
+        self.fade_anim.setDuration(240)
+        self.fade_anim.setStartValue(0.0)
+        self.fade_anim.setEndValue(1.0)
+        self.fade_anim.start()
+    def build_main_page(self):
+        page = QWidget()
+        body = QHBoxLayout(page)
+        body.setContentsMargins(16, 16, 16, 16)
+        body.setSpacing(16)
+
+        left = QFrame()
+        left.setFixedWidth(300)
+        left.setStyleSheet("QFrame { background-color: rgba(16, 16, 20, 190); border: 1px solid #27272A; border-radius: 8px; }")
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(16, 16, 16, 16)
+        left_layout.setSpacing(10)
+
+        left_layout.addWidget(self.section_label("1. Engine Source"))
+        src_row = QHBoxLayout()
+        self.btn_src_local = self.mode_button("Local (Offline AI)", True)
+        self.btn_src_online = self.mode_button("Online (Web)", False)
+        self.btn_src_local.clicked.connect(lambda: self.set_source("LOCAL"))
+        self.btn_src_online.clicked.connect(lambda: self.set_source("ONLINE"))
+        src_row.addWidget(self.btn_src_local)
+        src_row.addWidget(self.btn_src_online)
+        left_layout.addLayout(src_row)
+
+        self.local_box = QWidget()
+        self.local_box.setStyleSheet("border: none; background: transparent;")
+        local_l = QVBoxLayout(self.local_box)
+        local_l.setContentsMargins(0, 4, 0, 0)
+        local_l.setSpacing(8)
+        self.path_input = QLineEdit()
+        self.path_input.setPlaceholderText("Enter or select folder path...")
+        self.path_input.textChanged.connect(self.on_path_edited)
+        local_l.addWidget(self.path_input)
+
+        folder_btns = QHBoxLayout()
+        btn_browse = AnimatedButton("Select Folder")
+        btn_browse.clicked.connect(self.choose_folder)
+        self.btn_index = AnimatedButton("Quick Index")
+        self.btn_index.clicked.connect(self.start_indexing)
+        folder_btns.addWidget(btn_browse)
+        folder_btns.addWidget(self.btn_index)
+        local_l.addLayout(folder_btns)
+        left_layout.addWidget(self.local_box)
+
+        self.online_box = QWidget()
+        self.online_box.setStyleSheet("border: none; background: transparent;")
+        online_l = QVBoxLayout(self.online_box)
+        online_l.setContentsMargins(0, 4, 0, 0)
+        online_l.setSpacing(6)
+        online_l.addWidget(self.section_label("Custom URL Source (Optional)"))
+        self.site_input = QLineEdit()
+        self.site_input.setPlaceholderText("e.g. youtube.com, pinterest.com...")
+        self.site_input.textChanged.connect(self.on_site_changed)
+        online_l.addWidget(self.site_input)
+
+        self.yt_direct_box = QWidget()
+        yt_l = QVBoxLayout(self.yt_direct_box)
+        yt_l.setContentsMargins(0, 2, 0, 0)
+        yt_l.setSpacing(4)
+        yt_l.addWidget(self.section_label("YouTube Video Link"))
+        self.yt_url_input = QLineEdit()
+        self.yt_url_input.setPlaceholderText("https://youtube.com...")
+        self.yt_url_input.returnPressed.connect(self.open_direct_yt)
+        yt_l.addWidget(self.yt_url_input)
+        self.yt_direct_box.setVisible(False)
+        online_l.addWidget(self.yt_direct_box)
+
+        self.online_box.setVisible(False)
+        left_layout.addWidget(self.online_box)
+
+        left_layout.addWidget(self.section_label("2. AI / Search Prompt"))
+        self.query_input = QLineEdit()
+        self.query_input.setPlaceholderText("e.g. dark aesthetic, neon car, anime...")
+        self.query_input.returnPressed.connect(self.search_media)
+        left_layout.addWidget(self.query_input)
+
+        left_layout.addWidget(self.section_label("3. Resolution & Limit"))
+        res_count_row = QHBoxLayout()
+        self.combo_res = QComboBox()
+        self.combo_res.addItems(["All Resolutions", "Min 720p (HD)", "Min 1080p (FHD)", "Min 2K / 4K"])
+        self.combo_res.currentIndexChanged.connect(self.save_settings)
+        res_count_row.addWidget(self.combo_res, 2)
+
+        self.spin_limit = QSpinBox()
+        self.spin_limit.setRange(1, MAX_RESULT_LIMIT)
+        self.spin_limit.setValue(16)
+        self.spin_limit.valueChanged.connect(self.save_settings)
+        res_count_row.addWidget(self.spin_limit, 1)
+        left_layout.addLayout(res_count_row)
+        left_layout.addWidget(self.section_label("4. File Types"))
+        self.chk_img = CustomCheckBox("Images (PNG / JPG / JPEG)")
+        self.chk_img.setChecked(True)
+        self.chk_gif = CustomCheckBox("Animated (GIF)")
+        self.chk_gif.setChecked(True)
+        self.chk_vid = CustomCheckBox("Videos (MP4 / WEBM / MOV)")
+        self.chk_img.stateChanged.connect(self.save_settings)
+        self.chk_gif.stateChanged.connect(self.save_settings)
+        self.chk_vid.stateChanged.connect(self.save_settings)
+        left_layout.addWidget(self.chk_img)
+        left_layout.addWidget(self.chk_gif)
+        left_layout.addWidget(self.chk_vid)
+
+        self.aspect_container = QWidget()
+        self.aspect_container.setStyleSheet("border: none; background: transparent;")
+        asp_l = QVBoxLayout(self.aspect_container)
+        asp_l.setContentsMargins(0, 4, 0, 0)
+        asp_l.setSpacing(6)
+        asp_l.addWidget(self.section_label("5. Aspect Format"))
+        mode_row = QHBoxLayout()
+        self.btn_pfp = self.mode_button("Profile (1:1)", True)
+        self.btn_banner = self.mode_button("Banner (Wide)", False)
+        self.btn_pfp.clicked.connect(lambda: self.set_mode("PFP"))
+        self.btn_banner.clicked.connect(lambda: self.set_mode("BANNER"))
+        mode_row.addWidget(self.btn_pfp)
+        mode_row.addWidget(self.btn_banner)
+        asp_l.addLayout(mode_row)
+        self.aspect_container.setVisible(False)
+        left_layout.addWidget(self.aspect_container)
+
+        left_layout.addStretch()
+
+        self.status_lbl = QLabel("Ready.")
+        self.status_lbl.setStyleSheet("color: #A1A1AA; font-size: 11px; border: none; background: transparent;")
+        left_layout.addWidget(self.status_lbl)
+
+        self.btn_search = AnimatedButton("Instant Search", is_accent=True)
+        self.btn_search.clicked.connect(self.search_media)
+        left_layout.addWidget(self.btn_search)
+
+        body.addWidget(left)
+
+        right = QFrame()
+        right.setStyleSheet("QFrame { background-color: rgba(14, 14, 18, 180); border: 1px solid #27272A; border-radius: 8px; }")
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(12, 12, 12, 12)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setStyleSheet(
+            "QScrollArea { border: none; background: transparent; }"
+            "QScrollBar:vertical { background: #09090B; width: 7px; border-radius: 3px; }"
+            "QScrollBar::handle:vertical { background: #27272A; border-radius: 3px; }"
+            "QScrollBar::handle:vertical:hover { background: #38BDF8; }"
+        )
+
+        self.grid_widget = QWidget()
+        self.grid_widget.setStyleSheet("background: transparent;")
+        self.grid = QGridLayout(self.grid_widget)
+        self.grid.setSpacing(12)
+        self.grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+
+        self.scroll.setWidget(self.grid_widget)
+        right_layout.addWidget(self.scroll)
+
+        body.addWidget(right)
+        return page
+
+    def on_path_edited(self, text):
+        cleaned = text.strip()
+        if os.path.isdir(cleaned):
+            self.selected_folder = os.path.normpath(cleaned)
+            self.save_settings()
+
+    def on_site_changed(self, text):
+        is_yt = "youtube.com" in text.lower() or "youtu.be" in text.lower()
+        self.yt_direct_box.setVisible(is_yt)
+        self.save_settings()
+
+    def open_direct_yt(self):
+        url = self.yt_url_input.text().strip()
+        if url:
+            dlg = VideoPlayerModal(url, is_local=False, parent=self)
+            dlg.exec()
+
+    def set_source(self, src):
+        self.source_mode = src
+        self.style_mode_btn(self.btn_src_local, src == "LOCAL")
+        self.style_mode_btn(self.btn_src_online, src == "ONLINE")
+        self.local_box.setVisible(src == "LOCAL")
+        self.online_box.setVisible(src == "ONLINE")
+        self.status_lbl.setText("Online Web Mode" if src == "ONLINE" else "Offline Local AI Mode")
+
+    def load_settings(self):
+        if not os.path.exists(SETTINGS_PATH):
+            return
+        try:
+            with open(SETTINGS_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            folder = data.get("folder", "")
+            if folder and os.path.isdir(folder):
+                self.selected_folder = os.path.normpath(folder)
+                self.path_input.setText(self.selected_folder)
+            self.combo_res.setCurrentIndex(data.get("res_index", 0))
+            self.spin_limit.setValue(data.get("limit", 16))
+            self.chk_img.setChecked(data.get("chk_img", True))
+            self.chk_gif.setChecked(data.get("chk_gif", True))
+            self.chk_vid.setChecked(data.get("chk_vid", False))
+            self.site_input.setText(data.get("custom_site", ""))
+        except Exception:
+            pass
+
+    def save_settings(self):
+        data = {
+            "folder": self.selected_folder,
+            "res_index": self.combo_res.currentIndex(),
+            "limit": self.spin_limit.value(),
+            "chk_img": self.chk_img.isChecked(),
+            "chk_gif": self.chk_gif.isChecked(),
+            "chk_vid": self.chk_vid.isChecked(),
+            "custom_site": self.site_input.text().strip()
+        }
+        try:
+            with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+        except Exception:
+            pass
+
+    def section_label(self, text):
+        lbl = QLabel(text)
+        lbl.setStyleSheet("font-size: 11px; font-weight: 600; color: #A1A1AA; border: none; background: transparent; margin-top: 2px;")
+        return lbl
+
+    def mode_button(self, text, active):
+        btn = QPushButton(text)
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setFixedHeight(30)
+        self.style_mode_btn(btn, active)
+        return btn
         if active:
             btn.setStyleSheet(
                 "QPushButton { background-color: #FAFAFA; color: #09090B; border: none; border-radius: 5px; font-weight: 700; font-size: 11px; }"
